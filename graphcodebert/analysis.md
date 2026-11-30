@@ -68,12 +68,29 @@ CodeBERT needs ≈0.999 to be as selective as GraphCodeBERT at 0.99–0.995.
    - 1.6→1.7 and 1.9→1.10 show a smaller formatting effect (+8 and +3 points).
 4. **Some label conflicts are unavoidable.** Identical code with a different label (the colleague's clean→buggy / buggy→clean transitions, e.g. 26 in 1.0→1.1) gets identical embeddings in every model. The extra conflicts from CodeBERT come from non-identical methods it treats as duplicates.
 
+## 4. Within-version duplicates
+
+Same check inside each version: a method is flagged when its nearest *other* method in the same version has cosine ≥ threshold. Ground truth: another method in the same version with identical source (matches the colleague's within-version counts, e.g. 35 repeated codes in 1.0, 193 in 5.2). Table: [`analysis/within_version_duplicates.csv`](analysis/within_version_duplicates.csv).
+
+| (median over 24 versions) | CodeBERT | GraphCodeBERT |
+|---|---|---|
+| Exact duplicates in version | 4.2% (3.4–4.8) | same |
+| Flagged at 0.99 | 88.6% | 20.4% |
+| Precision at 0.99 | 4.6% | 20.3% |
+| Flagged at 0.999 | 10.2% | 6.0% |
+| Precision at 0.999 | 40.1% | 68.2% |
+| Label conflicts among flagged (0.99 / 0.999) | 11.5% / 2.2% | 4.7% / 1.5% |
+
+- Exact duplicates within a version are rare (≈4%), and only 0–6 duplicated codes per version have conflicting labels.
+- Both models find all of them (recall 100%), but at 0.99 CodeBERT flags almost every method, so the 0.99 threshold is meaningless for CodeBERT within a version. At 0.999, most of CodeBERT's flags are still not exact duplicates (precision 40%), while for GraphCodeBERT most are (68%).
+
 ## Takeaways
 
 1. Most of each Django test version is carried over unchanged (median 78%), and both models find all of it, so the leakage does not depend on the embedding.
 2. At 0.99, CodeBERT flags almost everything; GraphCodeBERT is more precise. Thresholds should be set per model (e.g. from the random-pair distribution).
 3. The exact-match ground truth underestimates duplicates when releases are reformatted (4.0→4.1). An identifier-level match is a better lower bound.
 4. Truncation is smaller for GraphCodeBERT but still skewed towards buggy methods.
+5. Within a version, exact duplicates are only ≈4%; embedding thresholds hugely over-count them (CodeBERT 89% at 0.99).
 
 ## Limitations
 
