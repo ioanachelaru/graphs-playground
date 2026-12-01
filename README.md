@@ -1,6 +1,6 @@
 # graphs-playground
 
-This repository extracts a **control flow graph (CFG)** and a **data dependence graph (DDG)** for every function of several versions of two open-source projects. The graphs come from [Joern](https://joern.io), a widely used static-analysis tool. They are meant as features for defect prediction, to compare against the doc2vec, CodeBERT and SonarQube features used earlier in `doc2vec-experiments`.
+This repository extracts a **control flow graph (CFG)** and a **data dependence graph (DDG)**, plus the **AST** and **control dependence (CDG)** edges between the same nodes, for every function of several versions of two open-source projects. The graphs come from [Joern](https://joern.io), a widely used static-analysis tool. They are meant as features for defect prediction, to compare against the doc2vec, CodeBERT and SonarQube features used earlier in `doc2vec-experiments`.
 
 - A **CFG** shows the order in which a function's parts can run: an edge A → B means B can run right after A. Branches (`if`, loops, `try`) create nodes with several successors.
 - A **DDG** shows where values come from: an edge A → B labelled `x` means the value of `x` computed at A can be used at B. These are reaching definitions.
@@ -24,11 +24,12 @@ For each project version, `python -m codegraphs run` does:
 2. **Stage.** The in-scope files are copied into a work directory outside the repository (default: the system temp folder, `codegraphs-work/`).
    - **Python 2 (Django 1.0–1.11):** Joern's Python frontend only understands Python 3. The staged copies are therefore converted with Python's `lib2to3` (all standard fixers, e.g. `print x` → `print(x)`, `except E, e` → `except E as e`).
    - **Line numbers:** for every file 2to3 changes, a line map (difflib alignment of the original and converted text) translates line numbers back to the original file. Unchanged lines map exactly. A rewritten line keeps its own number. In the rare case 2to3 splits or joins lines, the extra lines map to the nearest original line, so line numbers inside such a statement can be off by one.
-3. **Parse.** `joern-parse <stage> --language pythonsrc|javasrc` builds Joern's code property graph (`cpg.bin`). The CFG and data-dependence edges come from Joern's default analyses.
+3. **Parse.** `joern-parse <stage> --language pythonsrc|javasrc` builds Joern's code property graph (`cpg.bin`). The CFG, control-dependence and data-dependence edges come from Joern's default analyses.
 4. **Export.** The Joern script `src/codegraphs/joern_scripts/export.sc` writes one JSON record per method, containing:
    - name, full name with signature, file, start/end line, modifiers and control-structure counts;
-   - the method's CFG nodes and edges;
-   - its data-dependence (`REACHING_DEF`) edges.
+   - the method's CFG nodes and edges, with each CALL's called method or operator (`name`) and each node's argument index;
+   - its data-dependence (`REACHING_DEF`) edges;
+   - the AST and control dependence (`CDG`) edges between those nodes.
 5. **Convert.** `src/codegraphs/extract.py` selects the real functions, renumbers the nodes, maps lines back (2to3 versions) and writes the outputs below. Joern's synthetic methods are skipped:
    - **Python:** `<module>`, `<body>`, `<metaClassAdapter>`, `<metaClassCallHandler>`, `<fakeNew>`, `<lambda>N`, and anything else whose name contains `<`.
    - **Java:** `<clinit>` (static initializers), compiler-generated default constructors (no end line) and abstract/interface methods (no body). Explicit constructors are kept, named `<init>`.
@@ -42,10 +43,10 @@ Joern builds a **code property graph (CPG)**: one graph that combines a program'
    - `javasrc2cpg` (`--language javasrc`) parses Java source and resolves types where it can. Missing dependencies (ActiveMQ's third-party jars are not downloaded) only make some types unknown; they do not stop parsing.
    - A file that cannot be parsed is left out of the CPG. It shows up as `in_cpg = 0` in `files.csv`.
 2. **Overlays** (AST → CFG → data flow). `joern-parse` then applies its default analysis passes (the log line "Applying default overlays"):
-   - a control-flow pass orders the AST's expressions in evaluation order (operands before the operator, the condition before its branches, loop back-edges, jumps) and adds `CFG` edges;
+   - a control-flow pass orders the AST's expressions in evaluation order (operands before the operator, the condition before its branches, loop back-edges, jumps) and adds `CFG` edges; the same layer computes post-dominators over that CFG and adds `CDG` edges from each branching node to the nodes whose execution it decides. These edges are what `cdg_edges` contains;
    - a data-flow pass runs a **reaching-definitions** analysis over that CFG and adds `REACHING_DEF` edges from each node that defines or produces a value to the nodes that may use it. These edges are what `dfg_edges` contains.
 
-The result is saved as `cpg.bin`. The export script then queries it with Joern's query language: for each method, its CFG nodes, CFG edges and `REACHING_DEF` edges.
+The result is saved as `cpg.bin`. The export script then queries it with Joern's query language: for each method, its CFG nodes, CFG edges, `REACHING_DEF` edges, and the `AST` and `CDG` edges among the same nodes.
 
 ## What a graph contains
 
@@ -109,9 +110,11 @@ Each version has a folder `output/<project>-<version>/`:
 
 - **`graphs.jsonl.gz`**: gzip-compressed, one JSON object per function, in file and line order:
   - identity: `filepath`, `method_name`, `qualname` (`Class.method`; Java nested/anonymous types as `Outer$Inner`, `Runnable$0`), `signature` (Java parameter types), `full_name` (Joern's), `line_start`, `line_end`;
-  - `nodes`: list of `{id, kind, line, text, vars_in, vars_out}`. `id` is the position in the list. `text` is the first line of the node's code. `vars_in` / `vars_out` are the labels of the DDG edges entering / leaving the node;
+  - `nodes`: list of `{id, kind, line, text, name, arg_index, vars_in, vars_out}`. `id` is the position in the list. `text` is the first line of the node's code. `name` is, for `CALL` nodes, the called method or operator (`<operator>.assignment`, `<operator>.fieldAccess`, `isinstance`, `<init>`, …) and `""` for other nodes. `arg_index` is Joern's argument index for expressions (0 = receiver, 1, 2, … = arguments, −1 = not an argument), the position for parameters, and `null` for the method's entry and exit. `vars_in` / `vars_out` are the labels of the DDG edges entering / leaving the node;
   - `cfg_edges`: `[src_id, dst_id, ""]` (Joern's CFG edges carry no labels);
-  - `dfg_edges`: `[src_id, dst_id, label]`, the DDG edges. The label is usually the variable name. Joern also emits labels that are expressions (`n = len(zs)`), `<RET>` (value flowing to the return) or empty; they are kept unchanged.
+  - `dfg_edges`: `[src_id, dst_id, label]`, the DDG edges. The label is usually the variable name. Joern also emits labels that are expressions (`n = len(zs)`), `<RET>` (value flowing to the return) or empty; they are kept unchanged;
+  - `ast_edges`: `[parent_id, child_id, ""]`, Joern's AST edges between nodes of the graph. Only exported nodes are linked: a statement directly under a `BLOCK` or control structure that has no CFG edge (and so is not in `nodes`) has no AST parent. In ActiveMQ 5.0.0 this leaves 17% of nodes without a parent;
+  - `cdg_edges`: `[src_id, dst_id, ""]`, Joern's control dependence edges, from a branching node (e.g. a condition) to each node whose execution it decides. They follow Joern's CFG, including its limitations below.
 - **`metrics.csv`**: one row per function, with the same identity columns plus:
 
   | column | meaning |
@@ -248,6 +251,7 @@ These are Joern behaviours, checked on small examples (re-checked by `tests/test
   - loops and comprehensions add desugared iterator nodes;
   - Django 1.x graphs describe the 2to3-converted code, not the exact original text.
 - **Not followed:** calls into other functions. All graphs are intra-procedural.
+- **Platform line separators (Java):** the code of an anonymous class (`new Thread() { … }`) contains the operating system's line separator, and it appears in DDG labels. Rebuilding on Linux the ActiveMQ 5.0.0 outputs built on Windows changes the DDG of 187 of 12,450 functions (124 gain or lose edges, which changes their `dfg_edges` / `n_dfg_vars` metrics). Rebuilds are byte-identical only on the same operating system.
 
 Constructs Joern handles that matter for comparability:
 

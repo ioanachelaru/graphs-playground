@@ -2,8 +2,9 @@
 
 graphs.jsonl.gz  one JSON object per function (gzip, deterministic bytes):
                  version, filepath, method_name, qualname, signature, full_name, line_start,
-                 line_end, nodes [{id, kind, line, text, vars_in, vars_out}],
-                 cfg_edges [[src, dst, ""]], dfg_edges [[src, dst, variable]]
+                 line_end, nodes [{id, kind, line, text, name, arg_index, vars_in, vars_out}],
+                 cfg_edges [[src, dst, ""]], dfg_edges [[src, dst, variable]],
+                 ast_edges [[parent, child, ""]], cdg_edges [[src, dst, ""]]
 metrics.csv      one row per function (columns below)
 files.csv        one row per in-scope source file: in_cpg, n_functions, bytes, py2to3_changed
 manifest.json    scope, counts, skipped synthetic/abstract methods, tool versions, timestamp
@@ -79,6 +80,7 @@ def convert_method(rec: dict, language: str, version: str, line_map=None) -> dic
         vin[ib].add(var)
     nodes = [{"id": i, "kind": n["label"], "line": orig(n["line"]),
               "text": n["code"].split("\n", 1)[0].strip()[:120],
+              "name": n["name"], "arg_index": n["arg_index"],
               "vars_in": sorted(vin[i]), "vars_out": sorted(vout[i])}
              for i, n in enumerate(rec["nodes"])]
     return {
@@ -93,6 +95,8 @@ def convert_method(rec: dict, language: str, version: str, line_map=None) -> dic
         "nodes": nodes,
         "cfg_edges": sorted([index[a], index[b], ""] for a, b in rec["cfg_edges"]),
         "dfg_edges": sorted(dfg),
+        "ast_edges": sorted([index[a], index[b], ""] for a, b in rec["ast_edges"]),
+        "cdg_edges": sorted([index[a], index[b], ""] for a, b in rec["cdg_edges"]),
         "control": rec["control"],
     }
 
