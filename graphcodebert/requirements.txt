@@ -1,0 +1,8 @@
+# Versions used for the committed GraphCodeBERT embeddings (Python 3.11)
+torch==2.14.1
+transformers==5.24.0
+tree-sitter==0.27.0
+tree-sitter-python==0.25.0
+tree-sitter-java==0.23.5
+numpy==2.4.6
+pandas==3.1.1

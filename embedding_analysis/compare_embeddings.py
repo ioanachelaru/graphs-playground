@@ -39,12 +39,17 @@ Usage
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-VERSIONS = [f"1.{i}" for i in range(12)] + [f"{a}.{b}" for a in (2, 3, 4, 5) for b in range(3)]
+# Version lists come from the Joern pipeline's project registry (src/codegraphs/projects.py).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from codegraphs.projects import PROJECTS  # noqa: E402
+
+VERSIONS = list(PROJECTS["django"].versions)
 MODELS = {"cb": "CodeBERT", "gcb": "GraphCodeBERT", "d2v": "Doc2Vec"}
 FIXED_TH = [0.95, 0.98, 0.99, 0.995, 0.999]
 TOK = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")

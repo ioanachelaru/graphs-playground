@@ -41,7 +41,7 @@ Differences from the CodeBERT run:
 
 ## Run
 
-Use an environment with `torch`, `transformers`, `pandas`, `tree-sitter`, `tree-sitter-python` and `tree-sitter-java`.
+Install [`requirements.txt`](requirements.txt) (the versions used for the committed embeddings).
 
 ```bash
 python graphcodebert/embed.py \
@@ -62,3 +62,7 @@ Versions that already have output are skipped unless `--overwrite` is given.
 | Code truncated at the token limit | 177: 12.3% of buggy vs 1.6% of clean methods |
 | Embedding time on CPU (12 threads) | 23 min |
 | Top-10 nearest-neighbour overlap with CodeBERT (1,000 sampled methods) | 0.25 |
+
+## Analysis
+
+The comparison with CodeBERT and Doc2Vec is in [`embedding_analysis/analysis.md`](../embedding_analysis/analysis.md). The ActiveMQ embeddings (`embeddings/activemq/`) were computed but are not used in the reported experiments.

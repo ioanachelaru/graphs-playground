@@ -36,14 +36,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-VERSIONS = [f"1.{i}" for i in range(12)] + [f"{a}.{b}" for a in (2, 3, 4, 5) for b in range(3)]
+# Version lists come from the Joern pipeline's project registry (src/codegraphs/projects.py).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from codegraphs.projects import PROJECTS  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "doc2vec"))
+from tokenizer import tokenize_code  # noqa: E402
+
+VERSIONS = list(PROJECTS["django"].versions)
 PAIRS = list(zip(VERSIONS[:-1], VERSIONS[1:]))
 WS = re.compile(r"\s+")
-
-
-def tokenize_code(code: str) -> list[str]:
-    tokens = re.findall(r"[A-Za-z_][A-Za-z_0-9]*", code)
-    return [sys.intern(t.lower()) for t in tokens if len(t) > 1]
 
 
 def formatting_key(code: str) -> str:

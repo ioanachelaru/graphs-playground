@@ -5,12 +5,14 @@ This repository extracts a **control flow graph (CFG)** and a **data dependence 
 - A **CFG** shows the order in which a function's parts can run: an edge A → B means B can run right after A. Branches (`if`, loops, `try`) create nodes with several successors.
 - A **DDG** shows where values come from: an edge A → B labelled `x` means the value of `x` computed at A can be used at B. These are reaching definitions.
 
+The repository also holds method-level embedding experiments on Django (GraphCodeBERT, Doc2Vec, compared with CodeBERT) and literature reviews; see [Other experiments](#other-experiments).
+
 ## Projects and scope
 
 | Project | Language | Versions | Files analysed | Notes |
 |---|---|---|---|---|
-| Django | Python | `1.0`–`1.9`, `2.0`–`2.2`, `3.0`–`3.2`, `4.0`–`4.2`, `5.0`–`5.2` (22 versions; 1.10 and 1.11 are not included) | `django/` package only (no tests, docs or extras) | 1.0–1.9 are Python 2 code and are converted with 2to3 before parsing (see below) |
-| ActiveMQ | Java | `5.0.0`, `5.1.0`, `5.2.0`, `5.3.0`, `5.8.0` | `<module>/src/main/java/**` of every Maven module (production code; tests excluded) | |
+| Django | Python | `1.0`–`1.11`, `2.0`–`2.2`, `3.0`–`3.2`, `4.0`–`4.2`, `5.0`–`5.2` (24 versions) | `django/` package only (no tests, docs or extras) | 1.0–1.11 are Python 2 code and are converted with 2to3 before parsing (see below) |
+| ActiveMQ | Java | `5.0.0`, `5.1.0`, `5.2.0`, `5.3.0`, `5.8.0` | `<module>/src/main/java/**` of every Maven module (production code; tests excluded) | Built, but not used in the reported experiments |
 
 Versions, GitHub tags and scopes are defined in `src/codegraphs/projects.py`.
 
@@ -20,7 +22,7 @@ For each project version, `python -m codegraphs run` does:
 
 1. **Download.** The release-tag archive (`https://codeload.github.com/<repo>/zip/refs/tags/<tag>`) is saved as `sources/<project>-<version>.zip` (gitignored). Files are read straight from the zip.
 2. **Stage.** The in-scope files are copied into a work directory outside the repository (default: the system temp folder, `codegraphs-work/`).
-   - **Python 2 (Django 1.0–1.9):** Joern's Python frontend only understands Python 3. The staged copies are therefore converted with Python's `lib2to3` (all standard fixers, e.g. `print x` → `print(x)`, `except E, e` → `except E as e`).
+   - **Python 2 (Django 1.0–1.11):** Joern's Python frontend only understands Python 3. The staged copies are therefore converted with Python's `lib2to3` (all standard fixers, e.g. `print x` → `print(x)`, `except E, e` → `except E as e`).
    - **Line numbers:** for every file 2to3 changes, a line map (difflib alignment of the original and converted text) translates line numbers back to the original file. Unchanged lines map exactly. A rewritten line keeps its own number. In the rare case 2to3 splits or joins lines, the extra lines map to the nearest original line, so line numbers inside such a statement can be off by one.
 3. **Parse.** `joern-parse <stage> --language pythonsrc|javasrc` builds Joern's code property graph (`cpg.bin`). The CFG and data-dependence edges come from Joern's default analyses.
 4. **Export.** The Joern script `src/codegraphs/joern_scripts/export.sc` writes one JSON record per method, containing:
@@ -169,7 +171,7 @@ $env:JAVA_HOME = "C:\path\to\jdk-21"
 .\run_pipeline.ps1 -Project activemq -All
 ```
 
-`run_pipeline.ps1` sets `PYTHONPATH=src`, uses `tools/joern-cli` unless `JOERN_HOME` is set, and runs `python -m codegraphs run`. A full rebuild of all 27 versions took about 1 hour on a 14-core Windows laptop (Django 46 min, ActiveMQ 14 min).
+`run_pipeline.ps1` sets `PYTHONPATH=src`, uses `tools/joern-cli` unless `JOERN_HOME` is set, and runs `python -m codegraphs run`. A full rebuild of the first 27 versions (before Django 1.10 and 1.11 were added) took about 1 hour on a 14-core Windows laptop (Django 46 min, ActiveMQ 14 min).
 
 Rebuilding gives byte-identical `graphs.jsonl.gz`, `metrics.csv` and `files.csv`: this was checked by building Django 1.0 and ActiveMQ 5.0.0 twice. Joern's output is deterministic, and the gzip files are written without timestamps.
 
@@ -189,7 +191,7 @@ python scripts/crosscheck_lizard.py --project django --version 5.2   # compare `
 
 ## Results
 
-All 27 versions were built with Joern v4.0.679 (Java 21, Python 3.11). Joern parsed every in-scope file, so no file has `in_cpg = 0`; this includes the non-Python `app_template` files of Django 1.9.
+All 29 versions were built with Joern v4.0.679 (Java 21, Python 3.11). Joern parsed every in-scope file, so no file has `in_cpg = 0`; this includes the non-Python `app_template` files of Django 1.9.
 
 | Project | Version | Files | Functions | Files not parsed | Files changed by 2to3 | Abstract methods skipped | `graphs.jsonl.gz` |
 |---|---|---|---|---|---|---|---|
@@ -203,6 +205,8 @@ All 27 versions were built with Joern v4.0.679 (Java 21, Python 3.11). Joern par
 | django | 1.7 | 943 | 7,850 | 0 | 379 | – | 11.1 MB |
 | django | 1.8 | 838 | 7,071 | 0 | 329 | – | 9.5 MB |
 | django | 1.9 | 857 | 7,238 | 0 | 334 | – | 9.6 MB |
+| django | 1.10 | 850 | 7,412 | 0 | 344 | – | 9.8 MB |
+| django | 1.11 | 850 | 7,601 | 0 | 347 | – | 10.1 MB |
 | django | 2.0 | 838 | 7,569 | 0 | – | – | 9.8 MB |
 | django | 2.1 | 828 | 7,637 | 0 | – | – | 9.9 MB |
 | django | 2.2 | 839 | 7,859 | 0 | – | – | 10.3 MB |
@@ -252,6 +256,19 @@ Constructs Joern handles that matter for comparability:
 - labelled `break` out of Java blocks;
 - Java overloads and multiple anonymous classes, which get distinct names.
 
+## Other experiments
+
+Method-level experiments on Django 1.0–5.2, using the method CSVs, labels and instance ids of [hria-sdp-methodlevel-codebert](https://github.com/anamariabriciu/hria-sdp-methodlevel-codebert). ActiveMQ is out of scope for these.
+
+| Folder | What it is |
+|---|---|
+| [`graphcodebert/`](graphcodebert/) | Frozen GraphCodeBERT method embeddings (code tokens + data flow); `embed.py`, see its README |
+| [`doc2vec/`](doc2vec/) | Pairwise Doc2Vec method embeddings (one fine-tuned model per consecutive version pair); `embed_pairwise.py`, see its README |
+| [`embedding_analysis/`](embedding_analysis/) | Reproducible comparison of CodeBERT, GraphCodeBERT and Doc2Vec (duplicates, thresholds, agreement, Doc2Vec blind spots): `compare_embeddings.py`, `doc2vec_analysis.py`, results in `results/`, write-up in `analysis.md` |
+| [`literature_review/`](literature_review/) | Literature reviews on graph-based and method-level / cross-version defect prediction, with reading notes |
+
+Each folder has its own `requirements.txt` with the package versions used.
+
 ## Repository files
 
 | Path | What it is |
@@ -279,3 +296,4 @@ Constructs Joern handles that matter for comparability:
 | `src/codegraphs/cli.py`, `__main__.py` | the `python -m codegraphs download\|build\|view\|run\|metrics\|index\|serve` commands |
 | `tests/test_graphs.py` | tests: conversion and naming on a recorded Joern export, scope rules, line maps, navigation; Joern integration tests for the review examples |
 | `tests/data/joern_export_sample.jsonl` | the recorded Joern export used by the unit tests |
+| `graphcodebert/`, `doc2vec/`, `embedding_analysis/`, `literature_review/` | method-embedding experiments and literature reviews, see [Other experiments](#other-experiments) |

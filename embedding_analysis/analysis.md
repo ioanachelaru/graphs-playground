@@ -122,9 +122,9 @@ python embedding_analysis/compare_embeddings.py \
     --playground <path to graphs-playground> \
     --out embedding_analysis/results
 ```
-Needs numpy and pandas; about 5 minutes on CPU. Random samples use seed 0.
+Install [`requirements.txt`](requirements.txt) (numpy, pandas; gensim for `doc2vec_analysis.py`). About 5 minutes on CPU. Random samples use seed 0.
 
-Doc2Vec-only tables (needs gensim for the vocabulary columns; about 3 minutes):
+Doc2Vec-only tables (gensim is needed for the vocabulary columns; about 3 minutes):
 ```
 python embedding_analysis/doc2vec_analysis.py \
     --codebert-repo <path to hria-sdp-methodlevel-codebert> \

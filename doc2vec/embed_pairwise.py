@@ -29,7 +29,6 @@ Usage:
 """
 import argparse
 import json
-import re
 import sys
 import time
 import zlib
@@ -39,16 +38,13 @@ import numpy as np
 import pandas as pd
 from gensim.models.doc2vec import Doc2Vec, TaggedDocument
 
-VERSIONS = {
-    "django": [f"1.{i}" for i in range(12)] + [f"{a}.{b}" for a in (2, 3, 4, 5) for b in range(3)],
-    "activemq": ["5.0.0", "5.1.0", "5.2.0", "5.3.0", "5.8.0"],
-}
-TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+# Version lists come from the Joern pipeline's project registry (src/codegraphs/projects.py).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from codegraphs.projects import PROJECTS  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tokenizer import tokenize_code  # noqa: E402
 
-
-def tokenize_code(code: str) -> list[str]:
-    """Same as doc2vec-experiments utils.tokenize_code."""
-    return [sys.intern(t.lower()) for t in TOKEN_RE.findall(code) if len(t) > 1]
+VERSIONS = {name: list(p.versions) for name, p in PROJECTS.items()}
 
 
 def load_version(data_dir, project, version):
