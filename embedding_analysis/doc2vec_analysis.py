@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Doc2Vec-only analysis of the pairwise Django method embeddings.
+"""Doc2Vec-only analysis of the Django method embeddings fine-tuned on train + test
+(pairwise; doc2vec/embeddings_finetuned_train_test/). Vocabulary coverage also covers the
+other two strategies (no fine-tuning; fine-tuned on train only).
 
 Writes to --out:
 
   d2v_tokens.csv          per version: tokens per method, short/empty methods, share of
-                          token occurrences known to the model (base vocab, and base vocab +
-                          words added by fine-tuning), methods with no known token
+                          token occurrences known to the model (base vocab; base vocab + words
+                          added by pairwise fine-tuning; base vocab + words added by train-only
+                          fine-tuning on the previous version), methods with no known token
   d2v_collisions.csv      per version: different source code with identical token sequence
                           (=> identical Doc2Vec vector), and how many of those groups have
                           conflicting labels
@@ -63,7 +66,7 @@ def norm(e):
 class Data:
     def __init__(self, cb_repo: Path, playground: Path):
         self.csv = cb_repo / "data" / "django"
-        self.d2v = playground / "doc2vec" / "embeddings" / "django"
+        self.d2v = playground / "doc2vec" / "embeddings_finetuned_train_test" / "django"
         self._m = {}
 
     def meta(self, v):
@@ -103,6 +106,14 @@ def tokens_table(D, base_vocab, min_count):
             r["words_added_by_finetune"] = len(added)
             r["methods_no_known_token_pct"] = pct([not any(t in base_vocab or t in added for t in doc)
                                                   for doc in m["toks"]])
+            # train-only model for v as test version: fine-tuned on v-1 only (none for 1.0)
+            if i > 0:
+                cnt_tr = Counter(t for doc in D.meta(VERSIONS[i - 1])["toks"] for t in doc)
+                added_tr = {w for w, c in cnt_tr.items() if c >= min_count and w not in base_vocab}
+                r["occ_in_train_only_vocab_pct"] = pct([t in base_vocab or t in added_tr for t in occ])
+                r["methods_no_known_token_train_only_pct"] = pct(
+                    [not any(t in base_vocab or t in added_tr for t in doc) for doc in m["toks"]])
+            r["methods_no_known_token_base_pct"] = pct([not any(t in base_vocab for t in doc) for doc in m["toks"]])
         rows.append(r)
     return pd.DataFrame(rows)
 

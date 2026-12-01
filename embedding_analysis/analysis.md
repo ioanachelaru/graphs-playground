@@ -1,10 +1,15 @@
 # Method embeddings on Django: CodeBERT vs GraphCodeBERT vs Doc2Vec
 
-Compares three method embeddings on the same 24 Django versions (1.0–5.2, 23 consecutive pairs), same methods, labels and ids:
+Compares method embeddings on the same 24 Django versions (1.0–5.2, 23 consecutive pairs), same methods, labels and ids:
 
 - **CodeBERT** ([hria-sdp-methodlevel-codebert](https://github.com/anamariabriciu/hria-sdp-methodlevel-codebert), `embeddings/truncated/`)
 - **GraphCodeBERT** (`graphcodebert/embeddings/`)
-- **Doc2Vec**, pairwise (`doc2vec/embeddings/`; one fine-tuned model per pair)
+- **Doc2Vec** in three variants ([`doc2vec/README.md`](../doc2vec/README.md)):
+  - fine-tuned on train + test, i.e. pairwise (`doc2vec/embeddings_finetuned_train_test/`): the default "Doc2Vec" in sections 1–8;
+  - fine-tuned on train only (`doc2vec/embeddings_finetuned_train/`);
+  - no fine-tuning, base model only (`doc2vec/embeddings_no_finetuning/`).
+
+The two extra variants are compared in section 9.
 
 Everything here is produced by [`compare_embeddings.py`](compare_embeddings.py); tables are in [`results/`](results/). This supersedes `graphcodebert/analysis.md` (same numbers for CodeBERT/GraphCodeBERT, plus Doc2Vec).
 
@@ -107,12 +112,34 @@ Without 4.0→4.1 (the formatting release) it is 2,002 of 33,831 changed methods
 
 **Pair stability.** Each version (except 1.0 and 5.2) is embedded by two models: as test in pair (v−1, v) and as train in (v, v+1). Their top-10 within-version neighbours overlap 0.58 on average (0.51–0.61). The pair-specific fine-tuning changes the neighbourhoods noticeably, but much less than switching model family (0.12–0.32, section 4). Vectors are only comparable within one pair.
 
+## 9. Doc2Vec: what the model is fine-tuned on
+
+Same analyses for the three Doc2Vec variants (column keys in `results/`: `d2v` = train + test, `d2v_train` = train only, `d2v_base` = no fine-tuning). Medians over 23 pairs (cross-version) or 24 versions (within-version):
+
+| | Fine-tuned on train + test | Fine-tuned on train only | No fine-tuning |
+|---|---|---|---|
+| Random-pair mean cosine | 0.25 | 0.22 | 0.24 |
+| Calibrated threshold (random p99.9) | 0.83 | 0.83 | 0.82 |
+| Test methods flagged at 0.99 | 85.1% (49–94) | 85.4% (49–94) | 87.1% (52–94) |
+| Precision at 0.99 | 98.6% | 98.4% | 96.0% |
+| Buggy test methods flagged at 0.99 | 66.8% | 67.1% | 71.6% |
+| Label conflicts among flagged | 0.9% | 1.0% | 1.3% |
+| Within version, 0.99: flagged / precision | 4.4% / 92% | 4.6% / 91% | 6.3% / 66% |
+| Test-version tokens known to the model | 98.8–99.5% | 96–98% | 90–91% |
+
+Agreement between the variants (`results/agreement.csv`): train + test vs train only: Jaccard of flagged sets 1.00, top-10 neighbour overlap 0.56 (0.50 for changed methods). Either of them vs no fine-tuning: Jaccard 0.98, neighbour overlap 0.28–0.31.
+
+- **Fine-tuning on the test version as well barely matters.** Train-only and train + test flag the same methods and behave the same on every measure. The test version leaking into the model is not what drives the duplicate numbers.
+- **No fine-tuning is noisier.** About 9% of Django's token occurrences are unknown to the base model and ignored, so methods that differ only in Django-specific names get very similar vectors. That is visible within a version (precision 66% vs 92%) and as slightly more cross-version flags.
+- **Neighbours change more than flags.** The two fine-tuned variants share half their nearest neighbours, but the base model is about as far from them (top-10 overlap 0.28–0.31) as it is from GraphCodeBERT (0.31); the fine-tuned variants are further from CodeBERT and GraphCodeBERT (0.18–0.22).
+
 ## Takeaways
 
 1. Cross-version leakage is large (median 78% unchanged methods) and every model finds all of it.
 2. A fixed cosine threshold is not comparable across models. Use a calibrated threshold (e.g. random-pair 99.9th percentile) or, better, define duplicates on the code itself.
 3. Calibrated, the three models flag nearly the same methods. Their differences show up only in how they rank *changed* methods, which is what defect prediction on new code depends on.
 4. Doc2Vec (pairwise, content-seeded) treats formatting-only changes as duplicates by design; CodeBERT/GraphCodeBERT see them as near-duplicates. Its only real blind spot, non-identifier code changes, affects few methods (≈ 1,700 over 23 pairs, 185 buggy).
+5. For Doc2Vec, fine-tuning on train only gives the same duplicate behaviour as fine-tuning on train + test; skipping fine-tuning makes vectors noisier.
 
 ## Reproduce
 
@@ -122,7 +149,7 @@ python embedding_analysis/compare_embeddings.py \
     --playground <path to graphs-playground> \
     --out embedding_analysis/results
 ```
-Install [`requirements.txt`](requirements.txt) (numpy, pandas; gensim for `doc2vec_analysis.py`). About 5 minutes on CPU. Random samples use seed 0.
+Install [`requirements.txt`](requirements.txt) (numpy, pandas; gensim for `doc2vec_analysis.py`). About 10 minutes on CPU. Random samples use seed 0.
 
 Doc2Vec-only tables (gensim is needed for the vocabulary columns; about 3 minutes):
 ```

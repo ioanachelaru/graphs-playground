@@ -115,7 +115,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-model", required=True)
     ap.add_argument("--data-dir", required=True)
-    ap.add_argument("--out-dir", default=str(Path(__file__).resolve().parent / "embeddings"))
+    ap.add_argument("--out-dir", default=str(Path(__file__).resolve().parent / "embeddings_finetuned_train_test"))
     ap.add_argument("--project", default="django", choices=sorted(VERSIONS))
     ap.add_argument("--pairs", nargs="*", help="A:B pairs; default = all consecutive pairs")
     ap.add_argument("--finetune-epochs", type=int, default=10)

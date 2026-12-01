@@ -28,10 +28,14 @@ Embeddings
   CodeBERT       <codebert-repo>/embeddings/truncated/django/<v>/{embeddings.npy,ids.json}
   GraphCodeBERT  <playground>/graphcodebert/embeddings/django/<v>/{embeddings.npy,ids.json,
                  input_stats.csv,manifest.json}
-  Doc2Vec        <playground>/doc2vec/embeddings/django/<A>_<B>/<v>/{embeddings.npy,ids.txt}
-                 Each pair has its own fine-tuned model, so the pair A_B vectors are used for
-                 A->B. For single-version statistics the vectors of v from pair (v-1)_v are
-                 used (1.0_1.1 for 1.0).
+  Doc2Vec        three strategies (doc2vec/README.md):
+    d2v          fine-tuned on train + test (pairwise):
+                 <playground>/doc2vec/embeddings_finetuned_train_test/django/<A>_<B>/<v>/
+    d2v_train    fine-tuned on train (A) only:
+                 <playground>/doc2vec/embeddings_finetuned_train/django/<A>_<B>/<v>/
+    d2v_base     base model, no fine-tuning: <playground>/doc2vec/embeddings_no_finetuning/django/<v>/
+                 For the per-pair strategies the pair A_B vectors are used for A->B; for
+                 single-version statistics the vectors of v from pair (v-1)_v (1.0_1.1 for 1.0).
 
 Usage
   python compare_embeddings.py --codebert-repo <path> --playground <path> --out <dir>
@@ -40,6 +44,7 @@ import argparse
 import json
 import re
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -50,7 +55,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from codegraphs.projects import PROJECTS  # noqa: E402
 
 VERSIONS = list(PROJECTS["django"].versions)
-MODELS = {"cb": "CodeBERT", "gcb": "GraphCodeBERT", "d2v": "Doc2Vec"}
+MODELS = {"cb": "CodeBERT", "gcb": "GraphCodeBERT", "d2v": "Doc2Vec (fine-tuned on train + test)",
+          "d2v_train": "Doc2Vec (fine-tuned on train)", "d2v_base": "Doc2Vec (no fine-tuning)"}
 FIXED_TH = [0.95, 0.98, 0.99, 0.995, 0.999]
 TOK = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 SEED = 0
@@ -67,7 +73,9 @@ class Data:
         self.csv = cb_repo / "data" / "django"
         self.lengths = cb_repo / "data_analysis" / "results" / "lengths" / "django-length-summary.csv"
         self.gcb = playground / "graphcodebert" / "embeddings" / "django"
-        self.d2v = playground / "doc2vec" / "embeddings" / "django"
+        self.d2v = playground / "doc2vec" / "embeddings_finetuned_train_test" / "django"
+        self.d2v_train = playground / "doc2vec" / "embeddings_finetuned_train" / "django"
+        self.d2v_base = playground / "doc2vec" / "embeddings_no_finetuning" / "django"
         self._meta = {}
 
     def meta(self, v):
@@ -91,11 +99,15 @@ class Data:
         elif model == "gcb":
             d = self.gcb / v
             got = json.load(open(d / "ids.json"))
+        elif model == "d2v_base":
+            d = self.d2v_base / v
+            got = open(d / "ids.txt").read().split()
         else:
             if pair is None:
                 i = VERSIONS.index(v)
                 pair = (VERSIONS[0], VERSIONS[1]) if i == 0 else (VERSIONS[i - 1], v)
-            d = self.d2v / f"{pair[0]}_{pair[1]}" / v
+            root = self.d2v if model == "d2v" else self.d2v_train
+            d = root / f"{pair[0]}_{pair[1]}" / v
             got = open(d / "ids.txt").read().split()
         assert got == ids, f"id mismatch: {model} {v}"
         return norm(np.load(d / "embeddings.npy"))
@@ -203,16 +215,13 @@ def cross_version(D: Data):
                       f"{mod}_nonexact_same_identifiers_pct": pct(same_tok[fn]),
                       f"{mod}_calibrated_threshold": cal})
         rows.append(r)
-        mods = list(MODELS)
-        for x in range(3):
-            for y in range(x + 1, 3):
-                m1, m2 = mods[x], mods[y]
-                jac = lambda F: (F[m1] & F[m2]).sum() / max((F[m1] | F[m2]).sum(), 1)
-                ov = np.mean([len(set(p) & set(q)) / 10 for p, q in zip(tops[m1], tops[m2])])
-                nonex = ~exact
-                ov_nonex = np.mean([len(set(p) & set(q)) / 10 for p, q in zip(tops[m1][nonex], tops[m2][nonex])])
-                agr.append(dict(pair=pair, models=f"{m1}-{m2}", jaccard_099=jac(flags), jaccard_calibrated=jac(flags_cal),
-                                top10_overlap=ov, top10_overlap_nonexact=ov_nonex))
+        for m1, m2 in combinations(MODELS, 2):
+            jac = lambda F: (F[m1] & F[m2]).sum() / max((F[m1] | F[m2]).sum(), 1)
+            ov = np.mean([len(set(p) & set(q)) / 10 for p, q in zip(tops[m1], tops[m2])])
+            nonex = ~exact
+            ov_nonex = np.mean([len(set(p) & set(q)) / 10 for p, q in zip(tops[m1][nonex], tops[m2][nonex])])
+            agr.append(dict(pair=pair, models=f"{m1}-{m2}", jaccard_099=jac(flags), jaccard_calibrated=jac(flags_cal),
+                            top10_overlap=ov, top10_overlap_nonexact=ov_nonex))
     return pd.DataFrame(rows), pd.DataFrame(thr), pd.DataFrame(agr)
 
 

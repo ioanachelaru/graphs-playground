@@ -267,7 +267,7 @@ Method-level experiments on Django 1.0–5.2, using the method CSVs, labels and 
 | Folder | What it is |
 |---|---|
 | [`graphcodebert/`](graphcodebert/) | Frozen GraphCodeBERT method embeddings (code tokens + data flow); `embed.py`, see its README |
-| [`doc2vec/`](doc2vec/) | Pairwise Doc2Vec method embeddings (one fine-tuned model per consecutive version pair); `embed_pairwise.py`, see its README |
+| [`doc2vec/`](doc2vec/) | Doc2Vec method embeddings in three variants: fine-tuned on train + test (`embeddings_finetuned_train_test/`), fine-tuned on train only (`embeddings_finetuned_train/`), no fine-tuning (`embeddings_no_finetuning/`); see its README |
 | [`embedding_analysis/`](embedding_analysis/) | Reproducible comparison of CodeBERT, GraphCodeBERT and Doc2Vec (duplicates, thresholds, agreement, Doc2Vec blind spots): `compare_embeddings.py`, `doc2vec_analysis.py`, results in `results/`, write-up in `analysis.md` |
 | [`literature_review/`](literature_review/) | Literature reviews on graph-based and method-level / cross-version defect prediction, with reading notes |
 

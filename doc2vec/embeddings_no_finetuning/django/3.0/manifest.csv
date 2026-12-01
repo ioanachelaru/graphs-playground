@@ -1,0 +1,12 @@
+key,value
+strategy,base
+project,django
+version,3.0
+n,7908
+n_inferred_new,805
+base_model,base_model_python_100repos.d2v
+vector_size,200
+vocab,1004694
+infer_epochs,200
+seed,0
+seconds,58.5
