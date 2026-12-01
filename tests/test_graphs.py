@@ -60,6 +60,26 @@ def test_convert_method_reindexes_nodes_and_edges():
     assert {v for x in g["nodes"] for v in x["vars_out"]} == {e[2] for e in g["dfg_edges"]}
 
 
+def test_call_names_and_ast_edges():
+    g = convert_method(next(r for r in _methods("python") if r["name"] == "f"), "python", "t")
+    nodes = g["nodes"]
+    assign = next(n for n in nodes if n["text"] == "x = load()")
+    assert assign["name"] == "<operator>.assignment"
+    assert next(n for n in nodes if n["text"] == "load()")["name"] == "load"
+    assert all(n["name"] == "" for n in nodes if n["kind"] != "CALL")
+    # the assignment's AST children are its target (argument 1) and value (argument 2)
+    children = sorted((nodes[c]["arg_index"], nodes[c]["text"]) for p, c, _ in g["ast_edges"] if p == assign["id"])
+    assert children == [(1, "x"), (2, "load()")]
+    assert all(lab == "" for _, _, lab in g["ast_edges"])
+
+
+def test_cdg_edges():
+    # Joern models the exception at the end of the try body: the handler depends on `y = parse(x)`
+    g = convert_method(next(r for r in _methods("python") if r["name"] == "f"), "python", "t")
+    controlling = {g["nodes"][a]["text"] for a, b, _ in g["cdg_edges"] if g["nodes"][b]["text"] == "log(x)"}
+    assert controlling == {"y = parse(x)"}
+
+
 def test_metrics_row():
     g = convert_method(next(r for r in _methods("python") if r["name"] == "f"), "python", "t")
     m = metrics_row(g)
@@ -216,5 +236,9 @@ def test_joern_java_review_cases(tmp_path):
     # labelled break leaves the block, not the loop
     g = gs[("LabeledBlock.java", "LabeledBlock.f")]
     assert _reachable(g, starts("break blk"), starts("a++"))
+    # the loop body is control dependent on the loop condition
+    assert any(g["nodes"][a]["text"] == "a > 0" and g["nodes"][b]["text"] == "a--" for a, b, _ in g["cdg_edges"])
+    # every CALL carries its callee / operator name
+    assert all(n["name"] for n in g["nodes"] if n["kind"] == "CALL")
     g = gs[("TryDfg.java", "TryDfg.f")]
     assert any(v == "x" and g["nodes"][b]["text"].startswith("this.log(x)") for a, b, v in g["dfg_edges"])
