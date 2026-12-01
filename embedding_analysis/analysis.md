@@ -2,7 +2,7 @@
 
 Compares three method embeddings on the same 24 Django versions (1.0–5.2, 23 consecutive pairs), same methods, labels and ids:
 
-- **CodeBERT** (colleague, [hria-sdp-methodlevel-codebert](https://github.com/anamariabriciu/hria-sdp-methodlevel-codebert), `embeddings/truncated/`)
+- **CodeBERT** ([hria-sdp-methodlevel-codebert](https://github.com/anamariabriciu/hria-sdp-methodlevel-codebert), `embeddings/truncated/`)
 - **GraphCodeBERT** (`graphcodebert/embeddings/`)
 - **Doc2Vec**, pairwise (`doc2vec/embeddings/`; one fine-tuned model per pair)
 
@@ -10,7 +10,7 @@ Everything here is produced by [`compare_embeddings.py`](compare_embeddings.py);
 
 ## Definitions
 
-- **Exact duplicate:** test method (version N+1) whose source text occurs unchanged in version N. Same as the colleague's `across_versions_analysis.py`.
+- **Exact duplicate:** test method (version N+1) whose source text occurs unchanged in version N. Same as `across_versions_analysis.py` in hria-sdp-methodlevel-codebert.
 - **Same identifiers:** the method's identifier/keyword sequence occurs in version N (ignores formatting, quotes, comments).
 - **Flagged:** nearest train method has cosine ≥ threshold. **Precision** = share of flagged that are exact duplicates. **Recall** of exact duplicates is 100% for all models.
 - **Calibrated threshold:** per model and pair, the 99.9th percentile of cosine between random test × train methods, i.e. the same 0.1% false-alarm rate on unrelated methods for every model.
@@ -83,14 +83,36 @@ Exact duplicates inside a version: 4.2% (3.4–4.8) of methods. Median over 24 v
 
 - Unchanged methods rise from ~60% (1.0→1.1) to 93% (5.1→5.2) while the buggy share falls from 14.2% to 0.6%.
 - 4.0→4.1 is a formatting release (43% exact, 90% same identifiers; consistent with Django adopting `black`). 1.4→1.5 and 1.11→2.0 are real code changes (identifiers also change; consistent with the Python 3 port and dropping Python 2).
-- Identical code with different labels (the colleague's clean→buggy / buggy→clean transitions) gets identical vectors in every model: unavoidable label noise.
+- Identical code with different labels (clean→buggy / buggy→clean transitions in hria-sdp-methodlevel-codebert's label-transition analysis) gets identical vectors in every model: unavoidable label noise.
+
+## 8. Doc2Vec on its own
+
+Tables from [`doc2vec_analysis.py`](doc2vec_analysis.py): `results/d2v_*.csv`.
+
+**Input coverage is good.** Methods have a median of 25–29 tokens; none are empty and < 0.5% have ≤ 3 tokens. The base model (100 Python repos, no Django) knows 90–91% of Django token occurrences; after fine-tuning on the pair, 98.8–99.5%. Every method has known tokens. (The number of words added by fine-tuning matches the model's own vocabulary count, e.g. 2,075 for 1.0→1.1 and 6,766 for 5.1→5.2.)
+
+**What Doc2Vec cannot see.** The tokenizer keeps only identifiers (lowercased, length > 1), so changes to formatting, operators, numbers, punctuation, letter case or 1-character names give the same input, hence an identical vector (cosine 1.0, checked).
+
+| Changed test methods with unchanged tokens (23 pairs) | All | Buggy |
+|---|---|---|
+| Changed methods | 38,745 | 5,787 |
+| … with the same tokens as a train method | 6,035 (16%) | 447 (8%) |
+| … of which formatting-only | 4,290 | – |
+| … of which other changes (operators, literals, case, …) | 1,745 | 185 |
+| … with a different label than the matching train method | 97 | – |
+
+Without 4.0→4.1 (the formatting release) it is 2,002 of 33,831 changed methods (6%), median 3.5% per pair. So the blind spot is mostly formatting, which is harmless or even desirable for leakage; real code changes hidden from Doc2Vec are rare (1,745 methods, 185 buggy, over all pairs).
+
+**Within a version**, different code with identical tokens occurs for 0.4–1.1% of methods, with at most 2 groups per version having conflicting labels.
+
+**Pair stability.** Each version (except 1.0 and 5.2) is embedded by two models: as test in pair (v−1, v) and as train in (v, v+1). Their top-10 within-version neighbours overlap 0.58 on average (0.51–0.61). The pair-specific fine-tuning changes the neighbourhoods noticeably, but much less than switching model family (0.12–0.32, section 4). Vectors are only comparable within one pair.
 
 ## Takeaways
 
 1. Cross-version leakage is large (median 78% unchanged methods) and every model finds all of it.
 2. A fixed cosine threshold is not comparable across models. Use a calibrated threshold (e.g. random-pair 99.9th percentile) or, better, define duplicates on the code itself.
 3. Calibrated, the three models flag nearly the same methods. Their differences show up only in how they rank *changed* methods, which is what defect prediction on new code depends on.
-4. Doc2Vec (pairwise, content-seeded) treats formatting-only changes as duplicates by design; CodeBERT/GraphCodeBERT see them as near-duplicates.
+4. Doc2Vec (pairwise, content-seeded) treats formatting-only changes as duplicates by design; CodeBERT/GraphCodeBERT see them as near-duplicates. Its only real blind spot, non-identifier code changes, affects few methods (≈ 1,700 over 23 pairs, 185 buggy).
 
 ## Reproduce
 
@@ -101,3 +123,12 @@ python embedding_analysis/compare_embeddings.py \
     --out embedding_analysis/results
 ```
 Needs numpy and pandas; about 5 minutes on CPU. Random samples use seed 0.
+
+Doc2Vec-only tables (needs gensim for the vocabulary columns; about 3 minutes):
+```
+python embedding_analysis/doc2vec_analysis.py \
+    --codebert-repo <path to hria-sdp-methodlevel-codebert> \
+    --playground <path to graphs-playground> \
+    --base-model doc2vec/base_model/base-model-python-100repos/base_model_python_100repos.d2v \
+    --out embedding_analysis/results
+```

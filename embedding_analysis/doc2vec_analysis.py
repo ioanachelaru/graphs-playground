@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Doc2Vec-only analysis of the pairwise Django method embeddings.
+
+Writes to --out:
+
+  d2v_tokens.csv          per version: tokens per method, short/empty methods, share of
+                          token occurrences known to the model (base vocab, and base vocab +
+                          words added by fine-tuning), methods with no known token
+  d2v_collisions.csv      per version: different source code with identical token sequence
+                          (=> identical Doc2Vec vector), and how many of those groups have
+                          conflicting labels
+  d2v_blind_spots.csv     per consecutive pair: changed test methods whose token sequence
+                          already exists in the train version (=> identical vector to a train
+                          method), split into formatting-only vs other changes (operators,
+                          literals, case, 1-char names), buggy counts and label conflicts;
+                          also checks that those vectors are really identical
+  d2v_pair_stability.csv  per version that appears in two pairs: top-10 within-version
+                          nearest-neighbour overlap between the two fine-tuned models
+
+Tokenizer = doc2vec-experiments utils.tokenize_code (identifiers, lowercased, length > 1),
+the same one used by doc2vec/embed_pairwise.py. Words added by fine-tuning are those with
+count >= min_count (from the base model) in the two versions of a pair, as in gensim's
+build_vocab(update=True).
+
+Usage
+  python doc2vec_analysis.py --codebert-repo <path> --playground <path> --out <dir>
+                             [--base-model <path to .d2v>]   # vocabulary columns need it
+Needs numpy, pandas; gensim only with --base-model.
+"""
+import argparse
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+VERSIONS = [f"1.{i}" for i in range(12)] + [f"{a}.{b}" for a in (2, 3, 4, 5) for b in range(3)]
+PAIRS = list(zip(VERSIONS[:-1], VERSIONS[1:]))
+WS = re.compile(r"\s+")
+
+
+def tokenize_code(code: str) -> list[str]:
+    tokens = re.findall(r"[A-Za-z_][A-Za-z_0-9]*", code)
+    return [sys.intern(t.lower()) for t in tokens if len(t) > 1]
+
+
+def formatting_key(code: str) -> str:
+    """Source with all whitespace removed and quotes unified: equal keys = formatting-only change."""
+    return WS.sub("", code).replace('"', "'")
+
+
+def pct(x):
+    return 100 * float(np.mean(x)) if len(x) else np.nan
+
+
+def norm(e):
+    return e / (np.linalg.norm(e, axis=1, keepdims=True) + 1e-12)
+
+
+class Data:
+    def __init__(self, cb_repo: Path, playground: Path):
+        self.csv = cb_repo / "data" / "django"
+        self.d2v = playground / "doc2vec" / "embeddings" / "django"
+        self._m = {}
+
+    def meta(self, v):
+        if v not in self._m:
+            df = pd.read_csv(self.csv / f"django-{v}_with_ids.csv", usecols=["source_code", "label", "instance_id"])
+            raw = df.source_code.fillna("").astype(str).values
+            toks = [tokenize_code(s) for s in raw]
+            self._m[v] = dict(ids=df.instance_id.astype(str).tolist(), raw=raw, toks=toks,
+                              tokkey=np.array([" ".join(t) for t in toks], dtype=object),
+                              fmt=np.array([formatting_key(s) for s in raw], dtype=object),
+                              buggy=(df.label == "buggy").values)
+        return self._m[v]
+
+    def emb(self, pair, v):
+        d = self.d2v / f"{pair[0]}_{pair[1]}" / v
+        assert open(d / "ids.txt").read().split() == self.meta(v)["ids"], f"id mismatch {pair} {v}"
+        return np.load(d / "embeddings.npy").astype(np.float32)
+
+
+def tokens_table(D, base_vocab, min_count):
+    rows = []
+    for v in VERSIONS:
+        m = D.meta(v)
+        n_tok = np.array([len(t) for t in m["toks"]])
+        r = dict(version=v, n=len(n_tok), tokens_median=float(np.median(n_tok)),
+                 empty_pct=pct(n_tok == 0), le3_tokens_pct=pct(n_tok <= 3),
+                 le3_tokens_buggy_pct=pct((n_tok <= 3)[m["buggy"]]))
+        if base_vocab is not None:
+            # model used for v as a test version: pair (v-1, v); for 1.0 the pair (1.0, 1.1)
+            i = VERSIONS.index(v)
+            pa, pb = (VERSIONS[0], VERSIONS[1]) if i == 0 else (VERSIONS[i - 1], v)
+            cnt = Counter(t for vv in (pa, pb) for doc in D.meta(vv)["toks"] for t in doc)
+            added = {w for w, c in cnt.items() if c >= min_count and w not in base_vocab}
+            occ = [t for doc in m["toks"] for t in doc]
+            r["occ_in_base_vocab_pct"] = pct([t in base_vocab for t in occ])
+            r["occ_in_final_vocab_pct"] = pct([t in base_vocab or t in added for t in occ])
+            r["words_added_by_finetune"] = len(added)
+            r["methods_no_known_token_pct"] = pct([not any(t in base_vocab or t in added for t in doc)
+                                                  for doc in m["toks"]])
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def collisions_table(D):
+    rows = []
+    for v in VERSIONS:
+        m = D.meta(v)
+        df = pd.DataFrame({"raw": m["raw"], "tok": m["tokkey"], "b": m["buggy"]})
+        g = df.groupby("tok").agg(n_raw=("raw", "nunique"), n=("raw", "size"), n_lab=("b", "nunique"))
+        coll = g[g.n_raw > 1]
+        rows.append(dict(version=v, n=len(df), groups_distinct_code_same_tokens=len(coll),
+                         methods_in_such_groups=int(coll.n.sum()), methods_in_such_groups_pct=100 * coll.n.sum() / len(df),
+                         groups_with_conflicting_labels=int((coll.n_lab > 1).sum())))
+    return pd.DataFrame(rows)
+
+
+def blind_spots_table(D):
+    rows = []
+    for a, b in PAIRS:
+        A, B = D.meta(a), D.meta(b)
+        exact = np.isin(B["raw"], A["raw"])
+        same_tok = np.isin(B["tokkey"], A["tokkey"])
+        same_fmt = np.isin(B["fmt"], A["fmt"])
+        hidden = ~exact & same_tok                      # changed code, identical Doc2Vec input
+        fmt_only = hidden & same_fmt
+        other = hidden & ~same_fmt
+        bug = B["buggy"]
+        # label of the train method(s) with the same tokens
+        lab = pd.DataFrame({"t": A["tokkey"], "b": A["buggy"]}).groupby("t").b.agg(lambda s: set(s))
+        conflict = np.array([h and (bug[k] not in lab[B["tokkey"][k]] or len(lab[B["tokkey"][k]]) > 1)
+                             for k, h in enumerate(hidden)])
+        # sanity check: these test methods have an identical vector in the train version
+        Ea, Eb = norm(D.emb((a, b), a)), norm(D.emb((a, b), b))
+        idx = np.where(hidden)[0]
+        best = np.array([(Ea @ Eb[k]).max() for k in idx]) if len(idx) else np.array([1.0])
+        rows.append(dict(pair=f"{a}->{b}", n_test=len(bug), changed=int((~exact).sum()),
+                         changed_same_tokens=int(hidden.sum()), changed_same_tokens_pct_of_changed=pct(hidden[~exact]),
+                         formatting_only=int(fmt_only.sum()), other_change=int(other.sum()),
+                         changed_buggy=int((~exact & bug).sum()), changed_same_tokens_buggy=int((hidden & bug).sum()),
+                         other_change_buggy=int((other & bug).sum()), label_conflicts=int(conflict.sum()),
+                         min_cosine_to_train=float(best.min())))
+    return pd.DataFrame(rows)
+
+
+def pair_stability(D, k=10, bs=2048):
+    rows = []
+    for i in range(1, len(VERSIONS) - 1):
+        v = VERSIONS[i]
+        E1 = norm(D.emb((VERSIONS[i - 1], v), v))      # v as test version
+        E2 = norm(D.emb((v, VERSIONS[i + 1]), v))      # v as train version
+        ov = []
+        for s in range(0, len(E1), bs):
+            tops = []
+            for E in (E1, E2):
+                S = E[s:s + bs] @ E.T
+                S[np.arange(len(S)), np.arange(s, s + len(S))] = -2
+                tops.append(np.argpartition(-S, k, axis=1)[:, :k])
+            ov += [len(set(p) & set(q)) / k for p, q in zip(*tops)]
+        rows.append(dict(version=v, model_as_test=f"{VERSIONS[i-1]}_{v}", model_as_train=f"{v}_{VERSIONS[i+1]}",
+                         top10_overlap=float(np.mean(ov))))
+    return pd.DataFrame(rows)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--codebert-repo", required=True, type=Path)
+    ap.add_argument("--playground", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--base-model", type=Path)
+    args = ap.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    D = Data(args.codebert_repo, args.playground)
+    base_vocab, min_count = None, None
+    if args.base_model:
+        from gensim.models.doc2vec import Doc2Vec
+        model = Doc2Vec.load(str(args.base_model), mmap="r")
+        base_vocab, min_count = set(model.wv.key_to_index), model.min_count
+        del model
+    tokens_table(D, base_vocab, min_count).to_csv(args.out / "d2v_tokens.csv", index=False)
+    print("tokens done")
+    collisions_table(D).to_csv(args.out / "d2v_collisions.csv", index=False)
+    blind_spots_table(D).to_csv(args.out / "d2v_blind_spots.csv", index=False)
+    print("collisions / blind spots done")
+    pair_stability(D).to_csv(args.out / "d2v_pair_stability.csv", index=False)
+    print("pair stability done")
+
+
+if __name__ == "__main__":
+    main()

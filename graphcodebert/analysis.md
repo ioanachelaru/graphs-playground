@@ -7,7 +7,7 @@ Result tables are in [`analysis/`](analysis/).
 ## Setup
 
 - **Flagged:** for each consecutive pair (train = version N, test = N+1), a test method is flagged when its nearest train method has cosine ≥ 0.99 (as in the Doc2Vec HRIA analysis).
-- **Exact duplicate:** the test method's source text occurs unchanged in version N. This is the same definition as the colleague's `across_versions_analysis.py`; the counts match hers (e.g. 1,718 for 1.0→1.1, 3,503 for 1.11→2.0).
+- **Exact duplicate:** the test method's source text occurs unchanged in version N. This is the same definition as `across_versions_analysis.py` in hria-sdp-methodlevel-codebert; the counts match (e.g. 1,718 for 1.0→1.1, 3,503 for 1.11→2.0).
 - **Same identifiers:** the method's sequence of identifiers/keywords occurs in version N (ignores whitespace, punctuation, quotes, comments).
 - **Precision:** share of flagged methods that are exact duplicates. Both models find 100% of exact duplicates in every pair.
 - **Label conflict:** flagged test method and its matched train method have different labels.
@@ -66,11 +66,11 @@ CodeBERT needs ≈0.999 to be as selective as GraphCodeBERT at 0.99–0.995.
    - 4.0→4.1: only 43% exact duplicates, but 90% have the same identifiers. The change is formatting only, consistent with Django adopting `black` in 4.1. Here 84% (CodeBERT) and 89% (GraphCodeBERT) of flagged non-exact methods are formatting-only changes, so both models are right and the exact-match ground truth is too strict.
    - 1.4→1.5 and 1.11→2.0: identifiers also change (46% and 48%), so these are real code changes (consistent with the Python 3 port in 1.5 and dropping Python 2 in 2.0). Flags beyond exact duplicates are genuine near-duplicates or false positives, not formatting.
    - 1.6→1.7 and 1.9→1.10 show a smaller formatting effect (+8 and +3 points).
-4. **Some label conflicts are unavoidable.** Identical code with a different label (the colleague's clean→buggy / buggy→clean transitions, e.g. 26 in 1.0→1.1) gets identical embeddings in every model. The extra conflicts from CodeBERT come from non-identical methods it treats as duplicates.
+4. **Some label conflicts are unavoidable.** Identical code with a different label (clean→buggy / buggy→clean transitions in hria-sdp-methodlevel-codebert's label-transition analysis, e.g. 26 in 1.0→1.1) gets identical embeddings in every model. The extra conflicts from CodeBERT come from non-identical methods it treats as duplicates.
 
 ## 4. Within-version duplicates
 
-Same check inside each version: a method is flagged when its nearest *other* method in the same version has cosine ≥ threshold. Ground truth: another method in the same version with identical source (matches the colleague's within-version counts, e.g. 35 repeated codes in 1.0, 193 in 5.2). Table: [`analysis/within_version_duplicates.csv`](analysis/within_version_duplicates.csv).
+Same check inside each version: a method is flagged when its nearest *other* method in the same version has cosine ≥ threshold. Ground truth: another method in the same version with identical source (matches the within-version counts in hria-sdp-methodlevel-codebert, e.g. 35 repeated codes in 1.0, 193 in 5.2). Table: [`analysis/within_version_duplicates.csv`](analysis/within_version_duplicates.csv).
 
 | (median over 24 versions) | CodeBERT | GraphCodeBERT |
 |---|---|---|

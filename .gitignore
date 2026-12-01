@@ -224,3 +224,7 @@ sources/
 
 # Joern installation (scripts/install_joern.py)
 tools/
+
+# Doc2Vec miscellaneous files
+doc2vec/base_model/
+data/
