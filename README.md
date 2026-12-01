@@ -151,8 +151,8 @@ Each version has a folder `output/<project>-<version>/`:
   - **Internet access** for the graph-drawing libraries (Cytoscape.js, dagre) loaded from unpkg.com.
 - **Using the viewer:**
   - Filter the function list by file path or name (e.g. `models/base.py save`).
-  - Switch between CFG + DDG, CFG only and DDG only. CFG edges are solid; DDG edges are dashed orange and labelled.
-  - Hover a node for its kind, line and variables.
+  - Tick any of CFG, DDG, AST and CDG. CFG edges are solid grey; DDG edges are dashed orange and labelled with the variable; AST edges are dotted grey (parent → child); CDG edges are purple. The layout always follows the CFG.
+  - Hover a node for its kind, line, called function or operator, argument index and variables.
   - Use the version dropdown and the "all projects" link to move between viewers.
   - `viewer.html#123` opens function 123 directly.
   - Very large functions (over 1,000 nodes) take a few seconds to lay out.

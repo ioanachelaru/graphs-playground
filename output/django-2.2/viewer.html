@@ -30,10 +30,11 @@
  <div id="bar">
   <span id="nav">version <select id="ver"></select><a href="../../index.html">all projects</a></span>
   <b>django 2.2</b> &nbsp;
-  <label><input type="radio" name="mode" value="both" checked> CFG + DDG</label>
-  <label><input type="radio" name="mode" value="cfg"> CFG only</label>
-  <label><input type="radio" name="mode" value="dfg"> DDG only</label>
-  <div id="info">Select a function on the left. Graphs: Joern CFG (solid) and data dependence (dashed, labelled with the variable).</div>
+  <label><input type="checkbox" class="et" value="cfg" checked> CFG</label>
+  <label><input type="checkbox" class="et" value="dfg" checked> DDG</label>
+  <label><input type="checkbox" class="et" value="ast"> AST</label>
+  <label><input type="checkbox" class="et" value="cdg"> CDG</label>
+  <div id="info">Select a function on the left. Edges: CFG (solid grey), data dependence (dashed orange, labelled with the variable), AST (dotted, parent &rarr; child), control dependence (purple). The layout always follows the CFG.</div>
   <div id="status"></div>
  </div>
  <div id="cy"></div>
@@ -75,7 +76,7 @@ function loadGraphs(){
 }
 
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function mode(){ return document.querySelector('input[name=mode]:checked').value; }
+function shown(){ return new Set([...document.querySelectorAll('input.et:checked')].map(c => c.value)); }
 
 function renderList(filter){
   const terms = filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -105,14 +106,14 @@ function draw(g){
   g.nodes.forEach(n => {
     const lab = (n.line != null ? 'L' + n.line + ' ' : '') + n.kind + '\n' + n.text;
     els.push({group:'nodes', data:{id:'n'+n.id, label:lab, color:KIND_COLOR[n.kind] || '#eeeeee',
-      tip: n.kind + (n.line != null ? ', line ' + n.line : '') + '   in: ' + n.vars_in.join(', ') +
+      tip: n.kind + (n.line != null ? ', line ' + n.line : '') + (n.name ? '   calls: ' + n.name : '') +
+           (n.arg_index != null ? '   arg: ' + n.arg_index : '') + '   in: ' + n.vars_in.join(', ') +
            '   out: ' + n.vars_out.join(', ')}});
   });
-  const m = mode();
-  if (m !== 'dfg') g.cfg_edges.forEach((e, k) => els.push({group:'edges', classes:'cfg',
-      data:{id:'c'+k, source:'n'+e[0], target:'n'+e[1], label:e[2]}}));
-  if (m !== 'cfg') g.dfg_edges.forEach((e, k) => els.push({group:'edges', classes:'dfg',
-      data:{id:'d'+k, source:'n'+e[0], target:'n'+e[1], label:e[2]}}));
+  const on = shown();
+  const EDGES = {cfg: g.cfg_edges, dfg: g.dfg_edges, ast: g.ast_edges || [], cdg: g.cdg_edges || []};
+  Object.entries(EDGES).forEach(([kind, list]) => { if (on.has(kind)) list.forEach((e, k) =>
+      els.push({group:'edges', classes:kind, data:{id:kind+k, source:'n'+e[0], target:'n'+e[1], label:e[2] || ''}})); });
   const layoutEdges = g.cfg_edges.map((e, k) => ({group:'edges', classes:'layout',
       data:{id:'l'+k, source:'n'+e[0], target:'n'+e[1]}}));
   if (cy) cy.destroy();
@@ -131,19 +132,23 @@ function draw(g){
       {selector:'edge.cfg', style:{'line-color':'#555', 'target-arrow-color':'#555'}},
       {selector:'edge.dfg', style:{'line-color':'#e67e22', 'target-arrow-color':'#e67e22',
         'line-style':'dashed', 'color':'#b35900'}},
+      {selector:'edge.ast', style:{'line-color':'#7f8c8d', 'target-arrow-color':'#7f8c8d',
+        'line-style':'dotted', 'width':1}},
+      {selector:'edge.cdg', style:{'line-color':'#8e44ad', 'target-arrow-color':'#8e44ad', 'width':1.5}},
       {selector:'edge.layout', style:{'display':'none'}}
     ]});
   cy.elements('node, edge.layout').layout({name:'dagre', rankDir:'TB', nodeSep:20, rankSep:30}).run();
   cy.fit(undefined, 20);
   const base = g.qualname + ' ' + g.signature + '  (' + g.filepath + ':' + g.line_start + '-' + g.line_end + ')   ' +
-    g.nodes.length + ' nodes, ' + g.cfg_edges.length + ' CFG edges, ' + g.dfg_edges.length + ' DDG edges';
+    g.nodes.length + ' nodes, ' + g.cfg_edges.length + ' CFG, ' + g.dfg_edges.length + ' DDG, ' +
+    (g.ast_edges || []).length + ' AST, ' + (g.cdg_edges || []).length + ' CDG edges';
   infoEl.textContent = base;
   cy.on('mouseover', 'node', ev => { infoEl.textContent = base + '   |   ' + ev.target.data('tip'); });
   cy.on('mouseout', 'node', () => { infoEl.textContent = base; });
 }
 
 document.getElementById('q').addEventListener('input', e => renderList(e.target.value));
-document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => { if (current >= 0) show(current); });
+document.querySelectorAll('input.et').forEach(c => c.onchange = () => { if (current >= 0) show(current); });
 window.addEventListener('hashchange', () => show(parseInt(location.hash.slice(1))));
 renderList('');
 if (location.hash) show(parseInt(location.hash.slice(1)));
