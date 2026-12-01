@@ -16,9 +16,10 @@ Writes to --out:
                           already exists in the train version (=> identical vector to a train
                           method), split into formatting-only vs other changes (operators,
                           literals, case, 1-char names), buggy counts and label conflicts;
-                          also checks that those vectors are really identical
+                          also checks that those vectors are really identical (all three variants)
   d2v_pair_stability.csv  per version that appears in two pairs: top-10 within-version
-                          nearest-neighbour overlap between the two fine-tuned models
+                          nearest-neighbour overlap between its two fine-tuned models (for the
+                          train + test and the train-only variants)
 
 Tokenizer = doc2vec-experiments utils.tokenize_code (identifiers, lowercased, length > 1),
 the same one used by doc2vec/embed_pairwise.py. Words added by fine-tuning are those with
@@ -48,6 +49,7 @@ from tokenizer import tokenize_code  # noqa: E402
 VERSIONS = list(PROJECTS["django"].versions)
 PAIRS = list(zip(VERSIONS[:-1], VERSIONS[1:]))
 WS = re.compile(r"\s+")
+VARIANTS = ("d2v", "d2v_train", "d2v_base")  # fine-tuned on train + test / on train / not fine-tuned
 
 
 def formatting_key(code: str) -> str:
@@ -66,7 +68,10 @@ def norm(e):
 class Data:
     def __init__(self, cb_repo: Path, playground: Path):
         self.csv = cb_repo / "data" / "django"
-        self.d2v = playground / "doc2vec" / "embeddings_finetuned_train_test" / "django"
+        root = playground / "doc2vec"
+        self.roots = {"d2v": root / "embeddings_finetuned_train_test" / "django",
+                      "d2v_train": root / "embeddings_finetuned_train" / "django",
+                      "d2v_base": root / "embeddings_no_finetuning" / "django"}
         self._m = {}
 
     def meta(self, v):
@@ -80,8 +85,9 @@ class Data:
                               buggy=(df.label == "buggy").values)
         return self._m[v]
 
-    def emb(self, pair, v):
-        d = self.d2v / f"{pair[0]}_{pair[1]}" / v
+    def emb(self, pair, v, model="d2v"):
+        """Vectors of version v; d2v / d2v_train: from the model of `pair`; d2v_base: one model."""
+        d = self.roots[model] / v if model == "d2v_base" else self.roots[model] / f"{pair[0]}_{pair[1]}" / v
         assert open(d / "ids.txt").read().split() == self.meta(v)["ids"], f"id mismatch {pair} {v}"
         return np.load(d / "embeddings.npy").astype(np.float32)
 
@@ -146,35 +152,46 @@ def blind_spots_table(D):
         lab = pd.DataFrame({"t": A["tokkey"], "b": A["buggy"]}).groupby("t").b.agg(lambda s: set(s))
         conflict = np.array([h and (bug[k] not in lab[B["tokkey"][k]] or len(lab[B["tokkey"][k]]) > 1)
                              for k, h in enumerate(hidden)])
-        # sanity check: these test methods have an identical vector in the train version
-        Ea, Eb = norm(D.emb((a, b), a)), norm(D.emb((a, b), b))
+        # sanity check: these test methods have an identical vector in the train version (all variants)
         idx = np.where(hidden)[0]
-        best = np.array([(Ea @ Eb[k]).max() for k in idx]) if len(idx) else np.array([1.0])
+        best = {}
+        for mod in VARIANTS:
+            Ea, Eb = norm(D.emb((a, b), a, mod)), norm(D.emb((a, b), b, mod))
+            best[mod] = float(min((Ea @ Eb[k]).max() for k in idx)) if len(idx) else 1.0
         rows.append(dict(pair=f"{a}->{b}", n_test=len(bug), changed=int((~exact).sum()),
                          changed_same_tokens=int(hidden.sum()), changed_same_tokens_pct_of_changed=pct(hidden[~exact]),
                          formatting_only=int(fmt_only.sum()), other_change=int(other.sum()),
                          changed_buggy=int((~exact & bug).sum()), changed_same_tokens_buggy=int((hidden & bug).sum()),
                          other_change_buggy=int((other & bug).sum()), label_conflicts=int(conflict.sum()),
-                         min_cosine_to_train=float(best.min())))
+                         min_cosine_to_train=best["d2v"],
+                         min_cosine_to_train_d2v_train=best["d2v_train"],
+                         min_cosine_to_train_d2v_base=best["d2v_base"]))
     return pd.DataFrame(rows)
 
 
+def _overlap(E1, E2, k, bs):
+    ov = []
+    for s in range(0, len(E1), bs):
+        tops = []
+        for E in (E1, E2):
+            S = E[s:s + bs] @ E.T
+            S[np.arange(len(S)), np.arange(s, s + len(S))] = -2
+            tops.append(np.argpartition(-S, k, axis=1)[:, :k])
+        ov += [len(set(p) & set(q)) / k for p, q in zip(*tops)]
+    return float(np.mean(ov))
+
+
 def pair_stability(D, k=10, bs=2048):
+    """For the two fine-tuned variants: v is embedded by the model of (v-1, v) and of (v, v+1).
+    The variant without fine-tuning has one model, so its overlap is 1 by construction."""
     rows = []
     for i in range(1, len(VERSIONS) - 1):
         v = VERSIONS[i]
-        E1 = norm(D.emb((VERSIONS[i - 1], v), v))      # v as test version
-        E2 = norm(D.emb((v, VERSIONS[i + 1]), v))      # v as train version
-        ov = []
-        for s in range(0, len(E1), bs):
-            tops = []
-            for E in (E1, E2):
-                S = E[s:s + bs] @ E.T
-                S[np.arange(len(S)), np.arange(s, s + len(S))] = -2
-                tops.append(np.argpartition(-S, k, axis=1)[:, :k])
-            ov += [len(set(p) & set(q)) / k for p, q in zip(*tops)]
-        rows.append(dict(version=v, model_as_test=f"{VERSIONS[i-1]}_{v}", model_as_train=f"{v}_{VERSIONS[i+1]}",
-                         top10_overlap=float(np.mean(ov))))
+        p1, p2 = (VERSIONS[i - 1], v), (v, VERSIONS[i + 1])
+        r = dict(version=v, model_as_test=f"{p1[0]}_{p1[1]}", model_as_train=f"{p2[0]}_{p2[1]}")
+        r["top10_overlap"] = _overlap(norm(D.emb(p1, v)), norm(D.emb(p2, v)), k, bs)
+        r["top10_overlap_d2v_train"] = _overlap(norm(D.emb(p1, v, "d2v_train")), norm(D.emb(p2, v, "d2v_train")), k, bs)
+        rows.append(r)
     return pd.DataFrame(rows)
 
 
