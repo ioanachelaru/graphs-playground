@@ -1,0 +1,103 @@
+# Method embeddings on Django: CodeBERT vs GraphCodeBERT vs Doc2Vec
+
+Compares three method embeddings on the same 24 Django versions (1.0–5.2, 23 consecutive pairs), same methods, labels and ids:
+
+- **CodeBERT** (colleague, [hria-sdp-methodlevel-codebert](https://github.com/anamariabriciu/hria-sdp-methodlevel-codebert), `embeddings/truncated/`)
+- **GraphCodeBERT** (`graphcodebert/embeddings/`)
+- **Doc2Vec**, pairwise (`doc2vec/embeddings/`; one fine-tuned model per pair)
+
+Everything here is produced by [`compare_embeddings.py`](compare_embeddings.py); tables are in [`results/`](results/). This supersedes `graphcodebert/analysis.md` (same numbers for CodeBERT/GraphCodeBERT, plus Doc2Vec).
+
+## Definitions
+
+- **Exact duplicate:** test method (version N+1) whose source text occurs unchanged in version N. Same as the colleague's `across_versions_analysis.py`.
+- **Same identifiers:** the method's identifier/keyword sequence occurs in version N (ignores formatting, quotes, comments).
+- **Flagged:** nearest train method has cosine ≥ threshold. **Precision** = share of flagged that are exact duplicates. **Recall** of exact duplicates is 100% for all models.
+- **Calibrated threshold:** per model and pair, the 99.9th percentile of cosine between random test × train methods, i.e. the same 0.1% false-alarm rate on unrelated methods for every model.
+
+## 1. Embedding spaces
+
+| Random method pairs (median over versions) | CodeBERT | GraphCodeBERT | Doc2Vec |
+|---|---|---|---|
+| Mean cosine | 0.95 | 0.86 | 0.25 |
+| 99th percentile | 0.989 | 0.949 | 0.69 |
+| 99.9th percentile (calibrated threshold) | 0.993 | 0.967 | 0.82 |
+
+The same cosine value means very different things per model. 0.99 is near chance for CodeBERT and very strict for Doc2Vec.
+
+## 2. Cross-version near-duplicates at 0.99
+
+Median over 23 pairs (min–max). Exact duplicates: 77.6% (43–93) of test methods; same identifiers: 84.6%.
+
+| | CodeBERT | GraphCodeBERT | Doc2Vec |
+|---|---|---|---|
+| Test methods flagged | 98.3% (90–100) | 91.0% (62–97) | 85.1% (49–94) |
+| Precision | 79.3% (44–94) | 88.3% (48–96) | 98.6% (48–100) |
+| Buggy test methods flagged | 98.4% | 86.7% | 66.8% |
+| Label conflicts among flagged | 3.2% | 2.1% | 0.9% |
+
+Buggy methods that are exact duplicates: 58.4%.
+
+**Doc2Vec at 0.99 is an identifier-level duplicate detector.** Its tokenizer keeps only identifiers, and inference is seeded by the tokens, so methods with the same identifiers get identical vectors. Its flagged share is within 0.2–2.6 points of the "same identifiers" share in every pair. That is why it flags 90% in 4.0→4.1 (the reformatting release) where only 43% are exact duplicates; its low precision there (48%) is formatting, not error.
+
+## 3. Thresholds
+
+Median flagged / precision:
+
+| Threshold | CodeBERT | GraphCodeBERT | Doc2Vec |
+|---|---|---|---|
+| 0.95 | 100% / 78% | 99% / 80% | 89% / 93% |
+| 0.99 | 98% / 79% | 91% / 88% | 85% / 99% |
+| 0.999 | 84% / 93% | 85% / 95% | 85% / 99% |
+| Calibrated (0.993 / 0.967 / 0.82) | 95% / 83% | 97% / 83% | 93% / 87% |
+
+**At the calibrated threshold the three models behave alike:** 93–97% flagged, 83–87% precision, and flag sets overlap with Jaccard 0.94–0.97. The big differences at 0.99 come from the threshold, not from what the models detect.
+
+## 4. Do the models agree?
+
+Median over pairs:
+
+| | Jaccard of flagged sets, 0.99 | Jaccard, calibrated | Top-10 neighbour overlap | Top-10 overlap, changed methods only |
+|---|---|---|---|---|
+| CodeBERT – GraphCodeBERT | 0.93 | 0.97 | 0.32 | 0.25 |
+| CodeBERT – Doc2Vec | 0.86 | 0.94 | 0.18 | 0.12 |
+| GraphCodeBERT – Doc2Vec | 0.90 | 0.95 | 0.21 | 0.16 |
+
+The models agree on *which* methods are near-duplicates (mostly unchanged code), but not on what is *similar* beyond that. For changed methods, only 12–25% of the 10 nearest neighbours are shared. The two transformers are closest to each other; Doc2Vec is the most different.
+
+## 5. Within-version duplicates
+
+Exact duplicates inside a version: 4.2% (3.4–4.8) of methods. Median over 24 versions, flagged / precision:
+
+| Threshold | CodeBERT | GraphCodeBERT | Doc2Vec |
+|---|---|---|---|
+| 0.99 | 89% / 5% | 20% / 20% | 4.4% / 92% |
+| 0.999 | 10% / 40% | 6% / 68% | 4.4% / 93% |
+
+## 6. Input coverage (CodeBERT vs GraphCodeBERT)
+
+- Methods truncated: CodeBERT 8.4–11.1% (> 512 tokens), GraphCodeBERT 1.5–2.0% (comments/docstrings stripped). Doc2Vec has no length limit.
+- GraphCodeBERT truncation hits buggy methods more (4.9–14.8% vs 0.8–1.9% of clean); 4.7–6.2% of methods have no data flow.
+
+## 7. Django-specific observations
+
+- Unchanged methods rise from ~60% (1.0→1.1) to 93% (5.1→5.2) while the buggy share falls from 14.2% to 0.6%.
+- 4.0→4.1 is a formatting release (43% exact, 90% same identifiers; consistent with Django adopting `black`). 1.4→1.5 and 1.11→2.0 are real code changes (identifiers also change; consistent with the Python 3 port and dropping Python 2).
+- Identical code with different labels (the colleague's clean→buggy / buggy→clean transitions) gets identical vectors in every model: unavoidable label noise.
+
+## Takeaways
+
+1. Cross-version leakage is large (median 78% unchanged methods) and every model finds all of it.
+2. A fixed cosine threshold is not comparable across models. Use a calibrated threshold (e.g. random-pair 99.9th percentile) or, better, define duplicates on the code itself.
+3. Calibrated, the three models flag nearly the same methods. Their differences show up only in how they rank *changed* methods, which is what defect prediction on new code depends on.
+4. Doc2Vec (pairwise, content-seeded) treats formatting-only changes as duplicates by design; CodeBERT/GraphCodeBERT see them as near-duplicates.
+
+## Reproduce
+
+```
+python embedding_analysis/compare_embeddings.py \
+    --codebert-repo <path to hria-sdp-methodlevel-codebert> \
+    --playground <path to graphs-playground> \
+    --out embedding_analysis/results
+```
+Needs numpy and pandas; about 5 minutes on CPU. Random samples use seed 0.
