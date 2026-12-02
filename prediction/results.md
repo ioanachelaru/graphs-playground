@@ -65,6 +65,10 @@ AUC on the full test set:
 2. **Which methods matter, not how many.** A random training set of the same size and class mix is much worse (AUC 0.74–0.78). The methods that change between versions are the informative ones for predicting defects in changed code.
 3. **On the full test set the leakage disappears with the duplicates.** Without the shared methods in training, AUC on all of N+1 falls from 0.94–0.96 to 0.72–0.77: the high scores came from memorised labels of unchanged methods.
 
+## 3. Identical methods inside a test version
+
+Each method row is scored separately. Collapsing identical source code inside a test version into one instance (buggy if any copy is buggy; [`collapse_duplicates.py`](collapse_duplicates.py), `results/collapsed_test_duplicates.csv`) changes median AUC and MCC by at most 0.005 for every representation: only ≈ 2% of all test rows and ≈ 1% of changed test rows are extra copies.
+
 ## Notes
 
 - MCC/F1 use the 0.5 probability cut-off; AUC and AUPRC are threshold-free.

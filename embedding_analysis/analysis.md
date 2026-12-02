@@ -139,6 +139,14 @@ Without 4.0→4.1 (the formatting release) it is 2,002 of 33,831 changed methods
 - Calibrated, they behave like the embeddings (93% flagged, 89% precision), but their nearest neighbours overlap least with every other representation: they capture structure, not vocabulary.
 - For prediction see [`prediction/results.md`](../prediction/results.md).
 
+## 11. CodeBERT truncation
+
+From [`truncation_analysis.py`](truncation_analysis.py) (`results/truncation_*.csv`). It re-tokenises every method with the CodeBERT tokenizer and reproduces the per-version counts of hria-sdp-methodlevel-codebert exactly, after converting `\r\n` to `\n` (Windows checkouts of the CSVs contain `\r\n`; the embeddings were computed on `\n`).
+
+- **Who is cut:** 10.2% of methods (8.4–11.1%) have more than 510 code tokens, 34% of buggy vs 8% of clean methods.
+- **Duplicates created by truncation:** within a version almost none (9 groups over 24 versions). Across versions, 1,296 changed test methods over the 23 pairs (median 63 per pair; 453 buggy) differ from a training method only after token 510, so CodeBERT gets the same input and an identical vector (cosine ≥ 0.9999995). For CodeBERT these are leaked duplicates that text matching does not see; 453 is about 8% of all changed buggy methods.
+- **Errors:** on changed test methods (no exact dup), truncated methods are misclassified about twice as often (CodeBERT 24% vs 11%). This also holds for Doc2Vec and the graph features, which do not truncate (20–22% vs 10–12%), so it is mostly a length effect: long methods are more often buggy, and long clean methods are the typical false alarms (truncated methods are 50–70% of false positives but 24% of changed methods). Truncated buggy methods are missed less often than others (17–38% of false negatives vs 49% of changed buggy methods).
+
 ## Takeaways
 
 1. Cross-version leakage is large (median 78% unchanged methods) and every model finds all of it.
