@@ -5,6 +5,9 @@ Writes to the same folder:
   per_pair.csv       seed-averaged metrics per pair x model x test set
   paired_drops.csv   per model: median change from 'all' to each deduplicated test set,
                      over pairs with >= --min-buggy buggy methods in the deduplicated set
+  train_filter_summary.csv   (if metrics_train_filter.csv exists, i.e. runs with --train-filter)
+                     per model x training filter x test set: median metrics over pairs, median
+                     training size, and the median paired change against training on all of N
 
 Usage
   python prediction/summarise_results.py --results prediction/results
@@ -40,6 +43,26 @@ def main():
                 r[f"{m}_change_median"] = (w.loc[ok, (m, ts)] - w.loc[ok, (m, "all")]).median()
             rows.append(r)
     pd.DataFrame(rows).to_csv(args.results / "paired_drops.csv", index=False)
+
+    tf_path = args.results / "metrics_train_filter.csv"
+    if tf_path.exists():
+        T = pd.concat([M.assign(train_filter="none"), pd.read_csv(tf_path)], ignore_index=True)
+        keys = ["train_filter", "pair", "model", "test_set"]
+        A = (T.groupby(keys, sort=False)
+              .agg(n_train=("n_train", "mean"), n_train_buggy=("n_train_buggy", "mean"),
+                   **{m: (m, "mean") for m in METRICS})
+              .reset_index())
+        base = A[A.train_filter == "none"].set_index(["pair", "model", "test_set"])
+        out = []
+        for (tf, mod, ts), g in A.groupby(["train_filter", "model", "test_set"], sort=False):
+            r = dict(train_filter=tf, model=mod, test_set=ts, n_pairs=len(g),
+                     n_train_median=g.n_train.median(), n_train_buggy_median=g.n_train_buggy.median())
+            b = base.loc[[(p, mod, ts) for p in g.pair]]
+            for m in METRICS:
+                r[f"{m}_median"] = g[m].median()
+                r[f"{m}_change_vs_none_median"] = float(pd.Series(g[m].values - b[m].values).median())
+            out.append(r)
+        pd.DataFrame(out).to_csv(args.results / "train_filter_summary.csv", index=False)
 
 
 if __name__ == "__main__":

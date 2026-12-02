@@ -36,6 +36,10 @@ Embeddings
     d2v_base     base model, no fine-tuning: <playground>/doc2vec/embeddings_no_finetuning/django/<v>/
                  For the per-pair strategies the pair A_B vectors are used for A->B; for
                  single-version statistics the vectors of v from pair (v-1)_v (1.0_1.1 for 1.0).
+  graph          Joern graph features: <playground>/output/django-<v>/features.npy (per Joern
+                 function, src/codegraphs/features.py), joined to the labelled methods by
+                 graph_join.py; log1p of the counts plus a `matched` column (≈1% unmatched rows
+                 are all zero). Cosines use the L2-normalised vectors.
 
 Usage
   python compare_embeddings.py --codebert-repo <path> --playground <path> --out <dir>
@@ -54,9 +58,13 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from codegraphs.projects import PROJECTS  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from graph_join import graph_matrix  # noqa: E402
+
 VERSIONS = list(PROJECTS["django"].versions)
 MODELS = {"cb": "CodeBERT", "gcb": "GraphCodeBERT", "d2v": "Doc2Vec (fine-tuned on train + test)",
-          "d2v_train": "Doc2Vec (fine-tuned on train)", "d2v_base": "Doc2Vec (no fine-tuning)"}
+          "d2v_train": "Doc2Vec (fine-tuned on train)", "d2v_base": "Doc2Vec (no fine-tuning)",
+          "graph": "Joern graph features"}
 FIXED_TH = [0.95, 0.98, 0.99, 0.995, 0.999]
 TOK = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 SEED = 0
@@ -76,6 +84,7 @@ class Data:
         self.d2v = playground / "doc2vec" / "embeddings_finetuned_train_test" / "django"
         self.d2v_train = playground / "doc2vec" / "embeddings_finetuned_train" / "django"
         self.d2v_base = playground / "doc2vec" / "embeddings_no_finetuning" / "django"
+        self.graphs = playground / "output"
         self._meta = {}
 
     def meta(self, v):
@@ -90,9 +99,16 @@ class Data:
             )
         return self._meta[v]
 
-    def emb(self, model, v, pair=None):
-        """Normalised embeddings of version v; for Doc2Vec `pair` = (A, B) selects the model."""
+    def emb(self, model, v, pair=None, raw=False):
+        """Embeddings of version v, L2-normalised unless raw=True; for the per-pair Doc2Vec
+        variants `pair` = (A, B) selects the model. 'graph' = Joern graph features
+        (log1p of the counts + a `matched` column, see graph_join.py)."""
         ids = self.meta(v)["ids"]
+        if model == "graph":
+            csv = pd.read_csv(self.csv / f"django-{v}_with_ids.csv",
+                              usecols=["filepath", "method_name", "start_line", "end_line"])
+            X = np.log1p(graph_matrix(csv, self.graphs, "django", v))
+            return X if raw else norm(X)
         if model == "cb":
             d = self.cb / v
             got = json.load(open(d / "ids.json"))
@@ -110,7 +126,8 @@ class Data:
             d = root / f"{pair[0]}_{pair[1]}" / v
             got = open(d / "ids.txt").read().split()
         assert got == ids, f"id mismatch: {model} {v}"
-        return norm(np.load(d / "embeddings.npy"))
+        X = np.load(d / "embeddings.npy")
+        return X.astype(np.float32) if raw else norm(X)
 
 
 def topk(test, train, k=10, bs=2048):

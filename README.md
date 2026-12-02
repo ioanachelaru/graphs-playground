@@ -268,6 +268,7 @@ Method-level experiments on Django 1.0–5.2, using the method CSVs, labels and 
 |---|---|
 | [`graphcodebert/`](graphcodebert/) | Frozen GraphCodeBERT method embeddings (code tokens + data flow); `embed.py`, see its README |
 | [`doc2vec/`](doc2vec/) | Doc2Vec method embeddings in three variants: fine-tuned on train + test (`embeddings_finetuned_train_test/`), fine-tuned on train only (`embeddings_finetuned_train/`), no fine-tuning (`embeddings_no_finetuning/`); see its README |
+| [`prediction/`](prediction/) | Cross-version defect prediction with and without duplicates (test and training side) for all representations: `predict_dedup.py`, write-up in `results.md` |
 | [`embedding_analysis/`](embedding_analysis/) | Reproducible comparison of CodeBERT, GraphCodeBERT and Doc2Vec (duplicates, thresholds, agreement, Doc2Vec blind spots): `compare_embeddings.py`, `doc2vec_analysis.py`, results in `results/`, write-up in `analysis.md` |
 | [`literature_review/`](literature_review/) | Literature reviews on graph-based and method-level / cross-version defect prediction, with reading notes |
 
@@ -297,6 +298,7 @@ Each folder has its own `requirements.txt` with the package versions used.
 | `src/codegraphs/graphio.py` | reading and writing the output files (deterministic gzip, CSV, JSON) |
 | `src/codegraphs/viewer.py`, `templates/viewer.html` | builds each version's `viewer.html` (function list plus graph drawing) |
 | `src/codegraphs/site.py` | builds `index.html` and `output/versions.js` |
+| `src/codegraphs/features.py` | per-function feature vectors from the graphs (`output/<project>-<version>/features.npy`, columns in `output/features_<project>_columns.txt`), used as a method representation in `embedding_analysis/` and `prediction/` |
 | `src/codegraphs/cli.py`, `__main__.py` | the `python -m codegraphs download\|build\|view\|run\|metrics\|index\|serve` commands |
 | `tests/test_graphs.py` | tests: conversion and naming on a recorded Joern export, scope rules, line maps, navigation; Joern integration tests for the review examples |
 | `tests/data/joern_export_sample.jsonl` | the recorded Joern export used by the unit tests |
